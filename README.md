@@ -4,7 +4,7 @@ Stitch turns phone scroll screenshots into one tall image. It works out which sc
 together and in what order, then joins them with invisible seams. Everything runs in your browser,
 and your screenshots never leave your device.
 
-**Use it:** https://hilyafesmia.github.io/stitch/
+**Use it:** https://hilyafesmia.github.io/Stitch/
 
 Stitch is built to be correct. It produces an exact stitch, or it shows you exactly where it is
 unsure before you export:
@@ -43,7 +43,7 @@ All thresholds live in `src/engine/config.ts`.
 
 ```sh
 npm install
-npm run dev      # http://localhost:5173/stitch/
+npm run dev      # http://localhost:5173/
 npm test         # engine tests and release gates
 npm run check    # type check
 npm run build
