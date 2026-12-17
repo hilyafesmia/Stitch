@@ -1,4 +1,4 @@
-import { CONFIG } from './config';
+import { bandChange, CONFIG } from './config';
 import { median } from './bands';
 import type { Bands, FrameMeta, JoinLink, Link, PairMatch } from './types';
 
@@ -131,6 +131,7 @@ export function buildOrder(ids: number[], matches: PairMatch[]): OrderOutput {
         kind: 'join',
         dy: hit ? hit.dy : dyPos,
         seam: -1,
+        bands: m?.bands,
         status: ok ? 'ok' : 'ambiguous',
         confidence: ok ? (m?.status === 'ok' ? m.confidence : 0.9) : 0.3,
         candidates: [...new Set([hit ? hit.dy : dyPos, ...direct.filter((c) => c.dy > 0).map((c) => c.dy)])],
@@ -150,14 +151,15 @@ export function buildOrder(ids: number[], matches: PairMatch[]): OrderOutput {
 /** Joins chain ends through ambiguous overlaps, best fit first, never creating a cycle or a branch. */
 function linkChainEnds(chains: Chain[], byPair: Map<string, PairMatch>): Chain[] {
   if (chains.length < 2) return chains;
-  const options: { x: number; y: number; cands: { dy: number; evidence: number; fit: number }[] }[] = [];
+  const options: { x: number; y: number; cands: { dy: number; evidence: number; fit: number }[]; bands?: Bands }[] = [];
   chains.forEach((X, xi) =>
     chains.forEach((Y, yi) => {
       if (xi === yi) return;
       const last = X.frames[X.frames.length - 1];
       const first = Y.frames[0];
-      const cands = directedCandidates(byPair.get(pairKey(last, first)), last).filter((c) => c.dy > 0);
-      if (cands.length) options.push({ x: xi, y: yi, cands });
+      const m = byPair.get(pairKey(last, first));
+      const cands = directedCandidates(m, last).filter((c) => c.dy > 0);
+      if (cands.length) options.push({ x: xi, y: yi, cands, bands: m?.bands });
     }),
   );
   options.sort((p, q) => q.cands[0].fit - p.cands[0].fit || q.cands[0].evidence - p.cands[0].evidence);
@@ -173,6 +175,7 @@ function linkChainEnds(chains: Chain[], byPair: Map<string, PairMatch>): Chain[]
         kind: 'join',
         dy: o.cands[0].dy,
         seam: -1,
+        bands: o.bands,
         status: blank ? 'blank' : 'ambiguous',
         confidence: 0.2,
         candidates: o.cands.map((c) => c.dy),
@@ -263,7 +266,8 @@ export function joinChainsWithGaps(chains: Chain[], meta: Map<number, FrameMeta>
     // 1: y goes below x; -1: y goes above x; 0: no evidence.
     const bx = x.chain.bands;
     const by = y.chain.bands;
-    if (bx && by && (Math.abs(bx.top - by.top) > CONFIG.bandChangePx || Math.abs(bx.bottom - by.bottom) > CONFIG.bandChangePx)) return 0;
+    const lim = bandChange(meta.get(x.chain.frames[0])!.height);
+    if (bx && by && (Math.abs(bx.top - by.top) > lim || Math.abs(bx.bottom - by.bottom) > lim)) return 0;
     if (x.tDir !== 0 && x.tDir === y.tDir && x.tMax < y.tMin && y.tMin - x.tMax < CONFIG.gapMaxMs) return x.tDir as 1 | -1;
     if (x.nMax !== null && y.nMin !== null && x.nDir !== 0 && x.nDir === y.nDir && x.nMax < y.nMin && y.nMin - x.nMax <= CONFIG.gapMaxNameStep)
       return x.nDir as 1 | -1;

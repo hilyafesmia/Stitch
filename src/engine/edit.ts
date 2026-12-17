@@ -1,4 +1,5 @@
-import { judge, measure, rankCandidates, RowIndex, vote } from './match';
+import { CONFIG } from './config';
+import { judge, rankCandidates, RowIndex, verifyTrimmed, vote } from './match';
 import { FrameCache, pairInfo, placeSeams } from './seam';
 import type { Bands, Fingerprint, Link, Plan, Result } from './types';
 
@@ -15,7 +16,9 @@ export function findResult(plan: Plan, id: string): Result {
 /** A join the user asked for (A directly above B): best positive shift, fitting or not. */
 export function forcedJoin(a: Fingerprint, b: Fingerprint, bands: Bands, tau: number): Link {
   const voted = vote(new RowIndex(a, bands), b, bands).filter((v) => v.dy > 0).slice(0, 8);
-  const measured = rankCandidates(voted.map((v) => ({ ...measure(a, b, bands, v.dy, tau), votes: v.votes })));
+  const slack = Math.round(a.height * CONFIG.trimSlackFraction);
+  const limit = { top: bands.top + slack, bottom: bands.bottom + slack };
+  const measured = rankCandidates(voted.map((v) => ({ ...verifyTrimmed(a, b, bands, v.dy, tau, -1, limit), votes: v.votes })));
   if (!measured.length) return { kind: 'gap', reviewed: false, reason: "These screenshots don't overlap" };
   const fitting = measured.filter((c) => c.fits);
   if (fitting.length) {
@@ -29,6 +32,7 @@ export function forcedJoin(a: Fingerprint, b: Fingerprint, bands: Bands, tau: nu
       candidates: fitting.map((c) => c.dy),
       reviewed: false,
       note: status === 'ok' ? undefined : 'Several shifts fit',
+      bands: fitting[0].bands,
     };
   }
   return {

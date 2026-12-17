@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { CaseBuilder, type SequenceSpec } from './generator/case';
+import { CaseBuilder, type SequenceSpec, type TruthFrame } from './generator/case';
 import { evaluate, runEngine } from './harness';
 
 /** The problems other stitchers fail on, one generated case each. */
@@ -114,6 +114,45 @@ describe('scenarios', () => {
     expect(plan.duplicates).toHaveLength(2);
     const unrelated = [...c.truth.entries()].find(([, t]) => 'unrelated' in t)![0];
     expect(plan.unmatched.map((u) => u.id)).toEqual([unrelated]);
+  });
+
+  // Telegram, iMessage and others blur the content behind the header and input bar, so the "fixed"
+  // bars differ in every frame; a floating button sits just above the input bar.
+  const translucent = { header: 128, tab: 128, translucent: true, floating: true };
+
+  test.each([
+    ['chat', true],
+    ['chat', false],
+    ['feed', true],
+    ['feed', false],
+  ] as const)('translucent bars (%s, dark %s): content behind the bars is not a mismatch', async (content, dark) => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { plan, stats } = await run('translucent', { content, dark, frames: 6, step: [0.3, 0.55], chrome: translucent }, seed);
+      expect(stats.problems, `seed ${seed}`).toEqual([]);
+      expect(plan.results, `seed ${seed}`).toHaveLength(1);
+      expect(stats.unflagged, `seed ${seed}`).toBe(5);
+      expect(stats.badComposites).toBe(0);
+    }
+  });
+
+  // Static chrome that changes splits the sequence. Behind translucent bars the content itself is
+  // what matches, so a keyboard frame can join at its true shift; since its frosted keyboard can't
+  // match anything, it can only end a chain unflagged, which is how that screenshot looked.
+  test('translucent bars with the keyboard opening: content shifts always true', async () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const b = new CaseBuilder('translucent-kb', seed);
+      b.sequence({ content: 'chat', frames: 8, step: [0.3, 0.55], chrome: translucent, chromeChange: { at: 4, chrome: { tab: 500 } } });
+      const c = b.build();
+      const { plan } = await runEngine(c);
+      for (const r of plan.results)
+        r.links.forEach((l, i) => {
+          const a = c.truth.get(r.frames[i]) as TruthFrame;
+          const t = c.truth.get(r.frames[i + 1]) as TruthFrame;
+          if (l.kind !== 'join' || l.status !== 'ok') return;
+          expect(l.dy, `seed ${seed}`).toBe(t.scroll - a.scroll);
+          if (a.part === 1) expect.fail(`seed ${seed}: keyboard frame joined unflagged mid-chain`);
+        });
+    }
   });
 
   test('a single screenshot is its own result', async () => {

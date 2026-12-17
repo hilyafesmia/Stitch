@@ -1,7 +1,7 @@
-import { CONFIG, VERSION } from './config';
+import { bandChange, CONFIG, minEvidence, VERSION } from './config';
 import { estimateBands, maxBands, median, pairBands, refineBandsForJoin } from './bands';
 import { findDuplicates, groupBySize, groupKey, isLossy } from './group';
-import { matchPair, measureNoise, RowIndex, vote } from './match';
+import { edgeTrim, matchPair, measureNoise, RowIndex, verify, vote } from './match';
 import { buildOrder, joinChainsWithGaps, type Chain } from './order';
 import type { Bands, Fingerprint, FrameMeta, PairMatch, Plan, Result } from './types';
 
@@ -12,7 +12,7 @@ const pairKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
 /** Stage 3 for every pair. Each pair uses the group bands widened by what is static in both frames. */
 type TauFor = (a: number, b: number) => number;
 
-function allPairs(ids: number[], fps: Map<number, Fingerprint>, bands: Bands, tauFor: TauFor): PairMatch[] {
+function allPairs(ids: number[], fps: Map<number, Fingerprint>, bands: Bands, tauFor: TauFor, trim?: Bands): PairMatch[] {
   const index = new Map(ids.map((id) => [id, new RowIndex(fps.get(id)!, bands)]));
   const out: PairMatch[] = [];
   for (let i = 0; i < ids.length; i++)
@@ -21,7 +21,7 @@ function allPairs(ids: number[], fps: Map<number, Fingerprint>, bands: Bands, ta
       const b = fps.get(ids[j])!;
       const tau = tauFor(ids[i], ids[j]);
       const pb = maxBands(bands, pairBands(a, b, tau));
-      const m = matchPair(index.get(ids[i])!, index.get(ids[j])!, pb, tau, ids[i], ids[j]);
+      const m = matchPair(index.get(ids[i])!, index.get(ids[j])!, pb, tau, ids[i], ids[j], trim);
       if (m) out.push(m);
     }
   return out;
@@ -46,11 +46,13 @@ function splitOnBandChange(
   matches: Map<string, PairMatch>,
   group: Bands,
   tau: TauFor,
+  translucent?: { slack: number },
 ): { chains: Chain[]; singles: number[] } {
   const out: Chain[] = [];
   const singles: number[] = [];
-  const near = (p: Bands, q: Bands) => Math.abs(p.top - q.top) <= CONFIG.bandChangePx && Math.abs(p.bottom - q.bottom) <= CONFIG.bandChangePx;
   for (const c of chains) {
+    const lim = Math.max(translucent?.slack ?? 0, bandChange(fps.get(c.frames[0])!.height));
+    const near = (p: Bands, q: Bands) => Math.abs(p.top - q.top) <= lim && Math.abs(p.bottom - q.bottom) <= lim;
     let seg: Chain = { frames: [c.frames[0]], links: [] };
     let segBands: Bands[] = [];
     const close = () => {
@@ -58,7 +60,14 @@ function splitOnBandChange(
       else out.push({ ...seg, bands: { top: median(segBands.map((b) => b.top)), bottom: median(segBands.map((b) => b.bottom)) } });
     };
     c.links.forEach((l, i) => {
-      const jb = l.kind === 'join' ? joinBands(c, i, l.dy, fps, matches, group, tau) : null;
+      // Translucent bars: a join's bands are what it needed to fit. Shrinking them to the rows that
+      // happen to agree would make a half-hidden floating button look like a band change.
+      const jb =
+        l.kind !== 'join'
+          ? null
+          : translucent
+            ? maxBands(group, matches.get(pairKey(c.frames[i], c.frames[i + 1]))?.bands ?? group)
+            : joinBands(c, i, l.dy, fps, matches, group, tau);
       const prev = segBands[segBands.length - 1];
       if (jb && prev && !near(jb, prev)) {
         close();
@@ -73,6 +82,46 @@ function splitOnBandChange(
     close();
   }
   return { chains: out, singles };
+}
+
+/**
+ * Translucent bars: when most frames found no partner, the "fixed" bars may not be static at all
+ * (content blurred behind them). Look for runs of disagreeing rows at the overlap edges of each
+ * pair's best shift; the median over pairs that then fit becomes the group's bands.
+ */
+function discoverTranslucentBars(ids: number[], fps: Map<number, Fingerprint>, bands: Bands, tauFor: TauFor): Bands | null {
+  const h = fps.get(ids[0])!.height;
+  const zone = Math.round(h * CONFIG.chromeZoneFraction);
+  const limit = { top: zone, bottom: zone };
+  const index = new Map(ids.map((id) => [id, new RowIndex(fps.get(id)!, bands)]));
+  const tops: number[] = [];
+  const bottoms: number[] = [];
+  let tried = 0;
+  for (let i = 0; i < ids.length && tried < 200; i++)
+    for (let j = i + 1; j < ids.length && tried < 200; j++, tried++) {
+      const a = fps.get(ids[i])!;
+      const b = fps.get(ids[j])!;
+      const tau = tauFor(ids[i], ids[j]);
+      for (const v of vote(index.get(ids[i])!, b, bands).slice(0, 2)) {
+        const tb = edgeTrim(a, b, bands, v.dy, tau, limit);
+        const c = verify(a, b, tb, v.dy, tau, v.votes);
+        if (c.fits && c.evidence >= minEvidence(h)) {
+          tops.push(tb.top);
+          bottoms.push(tb.bottom);
+          break;
+        }
+      }
+    }
+  if (tops.length < Math.min(2, ids.length - 1)) return null;
+  // A pair can only under-measure fixed chrome (content that happens to look like the overlay), so
+  // take an upper quantile rather than the median: a floating button is often half hidden.
+  const found = { top: Math.max(bands.top, quantile(tops, 0.75)), bottom: Math.max(bands.bottom, quantile(bottoms, 0.75)) };
+  return found.top > bands.top || found.bottom > bands.bottom ? found : null;
+}
+
+function quantile(xs: number[], q: number): number {
+  const s = [...xs].sort((p, r) => p - r);
+  return s[Math.min(s.length - 1, Math.floor(s.length * q))];
 }
 
 /** Lossy inputs: raise the noise threshold from the noise measured on likely-correct shifts. */
@@ -142,6 +191,28 @@ export function analyzeGroup(frames: FrameMeta[], fps: Map<number, Fingerprint>)
   let matches = allPairs(ids, fps, bands, tauFor);
   let byPair = new Map(matches.map((m) => [pairKey(m.a, m.b), m]));
   let order = buildOrder(ids, matches);
+  // Most frames left alone: the bars may be translucent rather than static.
+  if (order.singles.length * 3 > ids.length) {
+    const bars = discoverTranslucentBars(ids, fps, bands, tauFor);
+    if (bars) {
+      bands = bars;
+      const h = list[0].height;
+      const slack = Math.round(h * CONFIG.trimSlackFraction);
+      const trim = { top: bands.top + slack, bottom: bands.bottom + slack };
+      const again = allPairs(ids, fps, bands, tauFor, trim);
+      const reorder = buildOrder(ids, again);
+      if (reorder.singles.length < order.singles.length) {
+        matches = again;
+        byPair = new Map(matches.map((m) => [pairKey(m.a, m.b), m]));
+        order = reorder;
+        // Translucent bars aren't static, so refinement against zero shift doesn't apply.
+        // Their blurred edges vary by frame, so only a change bigger than the trim slack splits.
+        const split = splitOnBandChange(order.chains, fps, byPair, bands, tauFor, { slack });
+        const chains = joinChainsWithGaps(split.chains, meta);
+        return { key, tau, bands, chains, singles: [...order.singles, ...split.singles], duplicates: [...dup.duplicates, ...order.duplicates] };
+      }
+    }
+  }
   const refined = refineBands(order.chains, fps, byPair, bands, tauFor);
   // Blank rows can make the first estimate swallow content; match again with the refined bands.
   if (refined.top < bands.top || refined.bottom < bands.bottom) {

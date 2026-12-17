@@ -1,4 +1,4 @@
-import { CONFIG, minEvidence } from './config';
+import { CONFIG, minEvidence, trimGap } from './config';
 import { isTextured, profileKey, rowDiff } from './fingerprint';
 import type { Bands, Candidate, Fingerprint, JoinStatus, PairMatch } from './types';
 
@@ -137,6 +137,47 @@ export function judge(cands: Candidate[], height: number): { status: JoinStatus;
   return { status, confidence };
 }
 
+/**
+ * Bars that are not static (translucent headers and input bars with content blurred behind them,
+ * a floating date pill) show up at a shift as runs of disagreeing rows at the overlap's edges.
+ * Returns the bands that exclude those runs, never larger than `limit`.
+ */
+export function edgeTrim(a: Fingerprint, b: Fingerprint, bands: Bands, dy: number, tau: number, limit: Bands): Bands {
+  const h = a.height;
+  const [lo, hi] = overlapRange(h, bands, dy);
+  const fail = (y: number) => rowDiff(a, y + dy, b, y) >= tau;
+  const gap = trimGap(h);
+  // Top edge: B rows when A is above (dy > 0), A rows (y + dy) when B is above.
+  let top = bands.top;
+  let last = -1;
+  for (let y = lo; y < hi; y++) {
+    if (y + 1 + Math.min(0, dy) > limit.top) break;
+    if (fail(y)) last = y;
+    else if (y - (last >= 0 ? last : lo - 1) > gap) break;
+  }
+  if (last >= 0) top = Math.max(top, last + 1 + Math.min(0, dy));
+  // Bottom edge: A rows (y + dy) when A is above, B rows when B is above.
+  let bottom = bands.bottom;
+  let first = -1;
+  for (let y = hi - 1; y >= lo; y--) {
+    if (h - (y + Math.max(0, dy)) > limit.bottom) break;
+    if (fail(y)) first = y;
+    else if ((first >= 0 ? first : hi) - y > gap) break;
+  }
+  if (first >= 0) bottom = Math.max(bottom, h - (first + Math.max(0, dy)));
+  return { top, bottom };
+}
+
+/** Verify a shift; if it fails only at the edges and trimming is allowed, verify again without them. */
+export function verifyTrimmed(a: Fingerprint, b: Fingerprint, bands: Bands, dy: number, tau: number, votes: number, limit?: Bands): Candidate {
+  const c = verify(a, b, bands, dy, tau, votes);
+  if (c.fits || !limit) return c;
+  const tb = edgeTrim(a, b, bands, dy, tau, limit);
+  if (tb.top === bands.top && tb.bottom === bands.bottom) return c;
+  const c2 = verify(a, b, tb, dy, tau, votes);
+  return c2.fits && c2.evidence >= minEvidence(a.height) ? { ...c2, bands: tb } : c;
+}
+
 /** Stage 3 for one unordered pair; both orders are covered by the sign of dy. */
 export function matchPair(
   ia: RowIndex,
@@ -145,6 +186,7 @@ export function matchPair(
   tau: number,
   aId: number,
   bId: number,
+  trimLimit?: Bands,
 ): PairMatch | null {
   const a = ia.fp;
   const b = ib.fp;
@@ -154,7 +196,7 @@ export function matchPair(
   const tryShift = (dy: number, votes: number) => {
     if (tried.has(dy)) return;
     tried.add(dy);
-    const c = verify(a, b, bands, dy, tau, votes);
+    const c = verifyTrimmed(a, b, bands, dy, tau, votes, trimLimit);
     if (c.fits) fitting.push(c);
   };
   for (const v of voted) tryShift(v.dy, v.votes);
@@ -168,7 +210,7 @@ export function matchPair(
   }
   const candidates = rankCandidates(fitting);
   const { status, confidence } = judge(candidates, a.height);
-  return { a: aId, b: bId, candidates, status, confidence, bands };
+  return { a: aId, b: bId, candidates, status, confidence, bands: candidates[0].bands ?? bands };
 }
 
 /** Noise level on lossy inputs, measured on the best-voted shift of a few pairs. */

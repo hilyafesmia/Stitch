@@ -1,7 +1,7 @@
 import jpeg from 'jpeg-js';
 import type { FrameMeta, RGBAImage } from '../../src/engine/types';
 import { buildPage, DARK, LIGHT, type Content, type Page, type Theme } from './page';
-import { glyphs, rng, Target, words } from './raster';
+import { glyphs, rng, Target, words, type RGB } from './raster';
 
 /** Fixed screen chrome: status bar + header on top, tab bar + home indicator at the bottom. */
 export interface Chrome {
@@ -10,6 +10,8 @@ export interface Chrome {
   tab: number;
   /** Floating button drawn over the content at a fixed screen position. */
   floating?: boolean;
+  /** Bars are see-through: content scrolls underneath and shows through blurred and tinted. */
+  translucent?: boolean;
 }
 
 export interface SequenceSpec {
@@ -77,11 +79,13 @@ function renderFrame(st: SeqState, scroll: number, capture: number, clock: numbe
   const t = new Target(w, h);
   const top = ch.status + ch.header;
   const bottom = ch.tab;
-  // Scrolling content.
-  st.page.render(t, scroll, top, h - top - bottom, capture);
+  // Scrolling content (under the bars too, when they are see-through).
+  if (ch.translucent) st.page.render(t, scroll - top, 0, h, capture);
+  else st.page.render(t, scroll, top, h - top - bottom, capture);
   // Status bar with a clock that changes every capture.
   t.window(0, 0, h);
-  t.rect(0, 0, w, top, th.card);
+  if (ch.translucent) frost(t, 0, top, th.card, 6 * s);
+  else t.rect(0, 0, w, top, th.card);
   const sy = Math.max(0, Math.round((ch.status - 7 * s * 0.8) / 2));
   glyphs(t, 8 * s, sy, [clock % 10, 60, (clock * 3) % 10, (clock * 7) % 10], Math.max(1, Math.round(s * 0.8)), th.text);
   t.rect(w - 30 * s, sy, 20 * s, 6 * s, th.text);
@@ -91,12 +95,31 @@ function renderFrame(st: SeqState, scroll: number, capture: number, clock: numbe
     t.rect(0, top - 1, w, 1, th.divider);
   }
   // Tab bar and home indicator.
-  t.rect(0, h - bottom, w, bottom, th.card);
+  if (ch.translucent) frost(t, h - bottom, h, th.card, 6 * s);
+  else t.rect(0, h - bottom, w, bottom, th.card);
   t.rect(0, h - bottom, w, 1, th.divider);
   for (let k = 0; k < 4; k++) t.round(((k + 0.5) * w) / 4 - 6 * s, h - bottom + 6 * s, 12 * s, 12 * s, 3 * s, k === 0 ? th.accent : th.muted);
   t.round(w / 2 - 40 * s, h - 5 * s, 80 * s, 2 * s, s, th.text);
   if (ch.floating) t.round(w - 40 * s, h - bottom - 40 * s, 30 * s, 30 * s, 15 * s, th.accent);
   return { width: w, height: h, data: t.data };
+}
+
+/** Frosted glass: a horizontal box blur of what is underneath, mostly covered by a tint. */
+function frost(t: Target, y0: number, y1: number, tint: RGB, radius: number): void {
+  const w = t.width;
+  const row = new Float64Array(w * 3);
+  for (let y = y0; y < y1; y++) {
+    const o = y * w * 4;
+    for (let c = 0; c < 3; c++) {
+      let acc = 0;
+      for (let x = -radius; x <= radius; x++) acc += t.data[o + Math.max(0, Math.min(w - 1, x)) * 4 + c];
+      for (let x = 0; x < w; x++) {
+        row[x * 3 + c] = acc / (2 * radius + 1);
+        acc += t.data[o + Math.min(w - 1, x + radius + 1) * 4 + c] - t.data[o + Math.max(0, x - radius) * 4 + c];
+      }
+    }
+    for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) t.data[o + x * 4 + c] = Math.round(0.35 * row[x * 3 + c] + 0.65 * tint[c]);
+  }
 }
 
 const TITLE = words(rng(7), 60 * 3, 1).slice(0, 8);

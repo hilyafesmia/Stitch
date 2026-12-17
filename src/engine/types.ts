@@ -51,6 +51,8 @@ export interface Candidate {
   overlap: number;
   votes: number;
   fits: boolean;
+  /** Bands this shift was verified with, when wider than the pair's (translucent bars, overlays). */
+  bands?: Bands;
 }
 
 export type JoinStatus = 'ok' | 'ambiguous' | 'blank';
@@ -78,6 +80,8 @@ export interface JoinLink {
   /** True once the user has looked at a flagged join. */
   reviewed: boolean;
   note?: string;
+  /** Bands this join was matched with, when wider than the result's. */
+  bands?: Bands;
 }
 
 export interface GapLink {

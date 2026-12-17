@@ -1,4 +1,4 @@
-import { CONFIG } from './config';
+import { CONFIG, trimGap } from './config';
 import { isTextured } from './fingerprint';
 import { isLossy } from './group';
 import type { Fingerprint, JoinLink, PixelLoader, Plan, Result, RGBAImage, RowRange } from './types';
@@ -65,19 +65,34 @@ export function confirmShift(A: RGBAImage, B: RGBAImage, fpB: Fingerprint, top: 
   const hi = h - bottom - dy;
   if (hi - lo < CONFIG.minOverlap) return false;
   const tol = tolerances(lossy, tau);
+  const ok = new Uint8Array(hi - lo);
+  for (let y = lo; y < hi; y++) ok[y - lo] = pixelRowDiff(A, y + dy, B, y, CONFIG.confirmStep, tol.bigAt).mean <= tol.rowMean ? 1 : 0;
+  // The blurred halo of a translucent bar reaches a little past the bar: trim disagreeing runs at
+  // the overlap edges, bounded by the same slack the profile matcher may use.
+  const slack = Math.round(h * CONFIG.trimSlackFraction);
+  const gap = trimGap(h);
+  const trimEdge = (from: number, step: 1 | -1): number => {
+    let last = -1;
+    for (let k = 0, i = from; k < slack && i >= 0 && i < ok.length; k++, i += step) {
+      if (!ok[i]) last = k;
+      else if (k - last > gap) break;
+    }
+    return last + 1;
+  };
+  const t0 = trimEdge(0, 1);
+  const t1 = trimEdge(ok.length - 1, -1);
+  if (ok.length - t0 - t1 < CONFIG.minOverlap) return false;
   let agree = 0;
   let tex = 0;
   let texAgree = 0;
-  for (let y = lo; y < hi; y++) {
-    const s = pixelRowDiff(A, y + dy, B, y, CONFIG.confirmStep, tol.bigAt);
-    const ok = s.mean <= tol.rowMean;
-    if (ok) agree++;
-    if (isTextured(fpB, y)) {
+  for (let i = t0; i < ok.length - t1; i++) {
+    if (ok[i]) agree++;
+    if (isTextured(fpB, lo + i)) {
       tex++;
-      if (ok) texAgree++;
+      if (ok[i]) texAgree++;
     }
   }
-  const n = hi - lo;
+  const n = ok.length - t0 - t1;
   return agree / n >= CONFIG.fitMin && (tex === 0 || texAgree / tex >= CONFIG.texFitMin);
 }
 
@@ -175,7 +190,7 @@ export async function finalize(
       const A = await cache.get(r.frames[i]);
       const B = await cache.get(r.frames[i + 1]);
       const fpB = fps.get(r.frames[i + 1])!;
-      confirmJoin(l, A, B, fpB, r, lossy, tau);
+      confirmJoin(l, A, B, fpB, l.bands ? { ...r, bands: { top: Math.max(r.bands.top, l.bands.top), bottom: Math.max(r.bands.bottom, l.bands.bottom) } } : r, lossy, tau);
       const minSeam = startRow(r, i) - l.dy;
       l.seam = chooseSeam(A, B, fpB, r.bands.top, r.bands.bottom, l.dy, minSeam, lossy, tau);
     }
