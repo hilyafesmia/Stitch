@@ -1,0 +1,128 @@
+:root {
+  --paper: #f3f1ec;
+  --card: #fbfaf7;
+  --ink: #1d1c1a;
+  --ink-2: #5d5a54;
+  --ink-3: #8f8b83;
+  --line: #dedad2;
+  --accent: #0e6b63;
+  --accent-ink: #f4fbfa;
+  --amber: #b86e00;
+  --amber-bg: #fff1d9;
+  --grey-bg: #ebe8e2;
+  --danger: #a3372b;
+  --radius: 14px;
+  --shadow: 0 1px 0 rgba(29, 28, 26, 0.04), 0 8px 24px -12px rgba(29, 28, 26, 0.18);
+  --font: ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1b1a18;
+    --card: #24231f;
+    --ink: #eeebe4;
+    --ink-2: #b4afa5;
+    --ink-3: #85817a;
+    --line: #37352f;
+    --accent: #4fb3a7;
+    --accent-ink: #0d1f1d;
+    --amber: #f0a830;
+    --amber-bg: #3a2c12;
+    --grey-bg: #2f2d29;
+    --danger: #e0796b;
+    --shadow: 0 1px 0 rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--grey-bg);
+  transition: transform 0.08s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn.amber {
+  background: var(--amber);
+  color: #fff;
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.btn.block {
+  width: 100%;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.small {
+  font-size: 14px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
